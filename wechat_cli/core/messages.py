@@ -1,6 +1,7 @@
 """消息查询 — 分表查找、分页、格式化"""
 
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -48,24 +49,93 @@ def _is_safe_msg_table_name(table_name):
     return bool(re.fullmatch(r'Msg_[0-9a-f]{32}', table_name))
 
 
+_TABLE_INDEX_FILE = os.path.join(os.path.expanduser("~/.wechat-cli"), "table_index.json")
+
+
+def _load_table_index():
+    if not os.path.exists(_TABLE_INDEX_FILE):
+        return {}
+    try:
+        with open(_TABLE_INDEX_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
+def _save_table_index(index):
+    try:
+        os.makedirs(os.path.dirname(_TABLE_INDEX_FILE), exist_ok=True)
+        with open(_TABLE_INDEX_FILE, 'w', encoding="utf-8") as f:
+            json.dump(index, f)
+    except OSError:
+        pass
+
+
+def _db_fingerprint(db_dir, rel_key):
+    rel_path = rel_key.replace('\\', '/').replace('/', os.sep)
+    db_path = os.path.join(db_dir, rel_path)
+    wal_path = db_path + "-wal"
+    try:
+        db_mt = os.path.getmtime(db_path)
+        wal_mt = os.path.getmtime(wal_path) if os.path.exists(wal_path) else 0
+        return f"{db_mt}:{wal_mt}"
+    except OSError:
+        return None
+
+
 def _find_msg_tables_for_user(username, msg_db_keys, cache):
     table_hash = hashlib.md5(username.encode()).hexdigest()
     table_name = f"Msg_{table_hash}"
     if not _is_safe_msg_table_name(table_name):
         return []
+
+    index = _load_table_index()
+    entry = index.get(table_name)
+    db_dir = cache._db_dir
+
+    candidate_keys = None
+    if entry:
+        valid = True
+        for rel_key, fp in entry.get("fingerprints", {}).items():
+            if _db_fingerprint(db_dir, rel_key) != fp:
+                valid = False
+                break
+        if valid:
+            candidate_keys = list(entry.get("fingerprints", {}).keys())
+
+    if candidate_keys is None:
+        candidate_keys = msg_db_keys
+        rebuilt = {}
+        for rel_key in msg_db_keys:
+            fp = _db_fingerprint(db_dir, rel_key)
+            if fp is None:
+                continue
+            path = cache.get(rel_key)
+            if not path:
+                continue
+            conn = sqlite3.connect(path)
+            try:
+                exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                    (table_name,)
+                ).fetchone()
+                if exists:
+                    rebuilt[rel_key] = fp
+            except Exception:
+                pass
+            finally:
+                conn.close()
+        index[table_name] = {"fingerprints": rebuilt}
+        _save_table_index(index)
+        candidate_keys = list(rebuilt.keys())
+
     matches = []
-    for rel_key in msg_db_keys:
+    for rel_key in candidate_keys:
         path = cache.get(rel_key)
         if not path:
             continue
         conn = sqlite3.connect(path)
         try:
-            exists = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-                (table_name,)
-            ).fetchone()
-            if not exists:
-                continue
             max_ct = conn.execute(f"SELECT MAX(create_time) FROM [{table_name}]").fetchone()[0] or 0
             matches.append({'db_path': path, 'table_name': table_name, 'max_create_time': max_ct})
         except Exception:
