@@ -51,6 +51,7 @@ def export(ctx, chat_name, fmt, output_path, start_time, end_time, limit):
     lines, failures = collect_chat_history(
         chat_ctx, names, app.display_name_fn,
         start_ts=start_ts, end_ts=end_ts, limit=limit, offset=0,
+        cache=app.cache,
     )
 
     if not lines:

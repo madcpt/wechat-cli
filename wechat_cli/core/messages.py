@@ -89,6 +89,28 @@ def _find_msg_tables_for_user(username, msg_db_keys, cache):
     if not _is_safe_msg_table_name(table_name):
         return []
 
+    if cache.has_sqlcipher:
+        matches = []
+        for rel_key in msg_db_keys:
+            conn = cache.connect(rel_key)
+            if not conn:
+                continue
+            try:
+                exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                    (table_name,)
+                ).fetchone()
+                if not exists:
+                    continue
+                max_ct = conn.execute(f"SELECT MAX(create_time) FROM [{table_name}]").fetchone()[0] or 0
+                matches.append({'db_path': rel_key, 'table_name': table_name, 'max_create_time': max_ct, 'sqlcipher': True})
+            except Exception:
+                pass
+            finally:
+                conn.close()
+        matches.sort(key=lambda x: x['max_create_time'], reverse=True)
+        return matches
+
     index = _load_table_index()
     entry = index.get(table_name)
     db_dir = cache._db_dir
@@ -578,7 +600,7 @@ def _iter_table_contexts(ctx):
         yield {
             'query': ctx['query'], 'username': ctx['username'], 'display_name': ctx['display_name'],
             'db_path': table['db_path'], 'table_name': table['table_name'],
-            'is_group': ctx['is_group'],
+            'is_group': ctx['is_group'], 'sqlcipher': table.get('sqlcipher', False),
         }
 
 
@@ -637,7 +659,7 @@ def _build_search_entry(row, ctx, names, id_to_username, display_name_fn, resolv
 
 # ---- 聊天记录查询 ----
 
-def collect_chat_history(ctx, names, display_name_fn, start_ts=None, end_ts=None, limit=20, offset=0, msg_type_filter=None, resolve_media=False, db_dir=None):
+def collect_chat_history(ctx, names, display_name_fn, start_ts=None, end_ts=None, limit=20, offset=0, msg_type_filter=None, resolve_media=False, db_dir=None, cache=None):
     collected = []
     failures = []
     candidate_limit = _candidate_page_size(limit, offset)
@@ -645,7 +667,13 @@ def collect_chat_history(ctx, names, display_name_fn, start_ts=None, end_ts=None
 
     for table_ctx in _iter_table_contexts(ctx):
         try:
-            with closing(sqlite3.connect(table_ctx['db_path'])) as conn:
+            if table_ctx.get('sqlcipher') and cache:
+                conn = cache.connect(table_ctx['db_path'])
+                if not conn:
+                    continue
+            else:
+                conn = sqlite3.connect(table_ctx['db_path'])
+            with closing(conn):
                 id_to_username = _load_name2id_maps(conn)
                 fetch_offset = 0
                 before = len(collected)

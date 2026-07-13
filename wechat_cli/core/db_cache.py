@@ -1,12 +1,19 @@
-"""解密数据库缓存 — mtime 检测变化，跨会话复用"""
+"""解密数据库缓存 — 优先使用 sqlcipher3 直连，回退全量解密"""
 
 import hashlib
 import json
 import os
+import sqlite3
 import tempfile
 
 from .crypto import full_decrypt, decrypt_wal
 from .key_utils import get_key_info
+
+try:
+    import sqlcipher3 as _sqlcipher3
+    _HAS_SQLCIPHER = True
+except ImportError:
+    _HAS_SQLCIPHER = False
 
 
 class DBCache:
@@ -19,6 +26,34 @@ class DBCache:
         self._cache = {}  # rel_key -> (db_mtime, wal_mtime, tmp_path)
         os.makedirs(self.CACHE_DIR, exist_ok=True)
         self._load_persistent_cache()
+
+    @property
+    def has_sqlcipher(self):
+        return _HAS_SQLCIPHER
+
+    def _resolve_path(self, rel_key):
+        rel_path = rel_key.replace('\\', '/').replace('/', os.sep)
+        return os.path.join(self._db_dir, rel_path)
+
+    def _resolve_key(self, rel_key):
+        key_info = get_key_info(self._all_keys, rel_key)
+        if not key_info:
+            return None
+        return key_info["enc_key"]
+
+    def connect(self, rel_key):
+        """打开一个 sqlcipher3 直连。不可用时返回 None。"""
+        if not _HAS_SQLCIPHER:
+            return None
+        enc_key = self._resolve_key(rel_key)
+        if not enc_key:
+            return None
+        db_path = self._resolve_path(rel_key)
+        if not os.path.exists(db_path):
+            return None
+        conn = _sqlcipher3.connect(db_path)
+        conn.execute(f"PRAGMA key = \"x'{enc_key}'\";")
+        return conn
 
     def _cache_path(self, rel_key):
         h = hashlib.md5(rel_key.encode()).hexdigest()[:12]
@@ -58,6 +93,7 @@ class DBCache:
             pass
 
     def get(self, rel_key):
+        """返回解密后的明文 DB 路径（全量解密 + mtime 缓存）。"""
         key_info = get_key_info(self._all_keys, rel_key)
         if not key_info:
             return None

@@ -38,6 +38,23 @@ def get_contact_names(cache, decrypted_dir):
         except Exception:
             pass
 
+    if cache.has_sqlcipher:
+        conn = cache.connect(os.path.join("contact", "contact.db"))
+        if conn:
+            try:
+                names, full = {}, []
+                for r in conn.execute("SELECT username, nick_name, remark FROM contact").fetchall():
+                    uname, nick, remark = r
+                    display = remark if remark else nick if nick else uname
+                    names[uname] = display
+                    full.append({'username': uname, 'nick_name': nick or '', 'remark': remark or ''})
+                _contact_names, _contact_full = names, full
+                return _contact_names
+            except Exception:
+                pass
+            finally:
+                conn.close()
+
     path = cache.get(os.path.join("contact", "contact.db"))
     if path:
         try:
