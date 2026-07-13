@@ -53,12 +53,14 @@ def history(ctx, chat_name, limit, offset, start_time, end_time, fmt, msg_type, 
 
     names = get_contact_names(app.cache, app.decrypted_dir)
     type_filter = MSG_TYPE_FILTERS[msg_type] if msg_type else None
-    lines, failures = collect_chat_history(
+    lines, failures, total = collect_chat_history(
         chat_ctx, names, app.display_name_fn,
         start_ts=start_ts, end_ts=end_ts, limit=limit, offset=offset,
         msg_type_filter=type_filter, resolve_media=media, db_dir=app.db_dir,
         cache=app.cache,
     )
+
+    has_more = (offset + len(lines)) < total
 
     if fmt == 'json':
         output({
@@ -66,6 +68,8 @@ def history(ctx, chat_name, limit, offset, start_time, end_time, fmt, msg_type, 
             'username': chat_ctx['username'],
             'is_group': chat_ctx['is_group'],
             'count': len(lines),
+            'total': total,
+            'has_more': has_more,
             'offset': offset,
             'limit': limit,
             'start_time': start_time or None,
@@ -75,7 +79,9 @@ def history(ctx, chat_name, limit, offset, start_time, end_time, fmt, msg_type, 
             'failures': failures if failures else None,
         }, 'json')
     else:
-        header = f"{chat_ctx['display_name']} 的消息记录（返回 {len(lines)} 条，offset={offset}, limit={limit}）"
+        header = f"{chat_ctx['display_name']} 的消息记录（返回 {len(lines)}/{total} 条，offset={offset}, limit={limit}）"
+        if has_more:
+            header += f" [还有 {total - offset - len(lines)} 条，请加大 --limit 或增加 --offset]"
         if chat_ctx['is_group']:
             header += " [群聊]"
         if start_time or end_time:

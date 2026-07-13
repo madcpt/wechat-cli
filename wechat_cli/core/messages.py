@@ -529,6 +529,18 @@ def _query_messages(conn, table_name, start_ts=None, end_ts=None, keyword='', li
     return conn.execute(sql, (*params, limit, offset)).fetchall()
 
 
+def _count_messages(conn, table_name, start_ts=None, end_ts=None, keyword='', msg_type_filter=None):
+    if not _is_safe_msg_table_name(table_name):
+        return 0
+    clauses, params = _build_message_filters(start_ts, end_ts, keyword, msg_type_filter)
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ''
+    sql = f"SELECT COUNT(*) FROM [{table_name}] {where_sql}"
+    try:
+        return conn.execute(sql, params).fetchone()[0]
+    except Exception:
+        return 0
+
+
 # ---- 时间解析 ----
 
 def parse_time_value(value, field_name, is_end=False):
@@ -662,6 +674,7 @@ def _build_search_entry(row, ctx, names, id_to_username, display_name_fn, resolv
 def collect_chat_history(ctx, names, display_name_fn, start_ts=None, end_ts=None, limit=20, offset=0, msg_type_filter=None, resolve_media=False, db_dir=None, cache=None):
     collected = []
     failures = []
+    total = 0
     candidate_limit = _candidate_page_size(limit, offset)
     batch_size = min(candidate_limit, _HISTORY_QUERY_BATCH_SIZE)
 
@@ -675,6 +688,7 @@ def collect_chat_history(ctx, names, display_name_fn, start_ts=None, end_ts=None
                 conn = sqlite3.connect(table_ctx['db_path'])
             with closing(conn):
                 id_to_username = _load_name2id_maps(conn)
+                total += _count_messages(conn, table_ctx['table_name'], start_ts=start_ts, end_ts=end_ts, msg_type_filter=msg_type_filter)
                 fetch_offset = 0
                 before = len(collected)
                 while len(collected) - before < candidate_limit:
@@ -695,7 +709,7 @@ def collect_chat_history(ctx, names, display_name_fn, start_ts=None, end_ts=None
             failures.append(f"{table_ctx['db_path']}: {e}")
 
     paged = _page_ranked_entries(collected, limit, offset)
-    return [line for _, line in paged], failures
+    return [line for _, line in paged], failures, total
 
 
 # ---- 搜索查询 ----
