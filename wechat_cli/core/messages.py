@@ -161,6 +161,7 @@ def _format_app_message_text(content, local_type, is_group, chat_username, chat_
         return None
     title = _collapse_text(appmsg.findtext('title') or '')
     app_type = _parse_int((appmsg.findtext('type') or '').strip(), _parse_int(sub_type, 0))
+    url = _collapse_text(appmsg.findtext('url') or '')
 
     if app_type == 57:
         ref = appmsg.find('.//refermsg')
@@ -176,6 +177,16 @@ def _format_app_message_text(content, local_type, is_group, chat_username, chat_
             prefix = f"回复 {ref_display_name}: " if ref_display_name else "回复: "
             quote_text += f"\n  ↳ {prefix}{ref_content}"
         return quote_text
+    if app_type == 19:
+        description = _collapse_text(appmsg.findtext('des') or '')
+        if len(description) > 160:
+            description = description[:160] + "..."
+        record_text = f"[聊天记录] {title}" if title else "[聊天记录]"
+        if description:
+            record_text += f"\n  {description}"
+        if url:
+            record_text += f"\n  {url}"
+        return record_text
     if app_type == 6:
         # Try to resolve file path
         if resolve_media and db_dir:
@@ -195,9 +206,13 @@ def _format_app_message_text(content, local_type, is_group, chat_username, chat_
                                 return f"[文件] {title}\n  {os.path.join(file_dir, f)}"
         return f"[文件] {title}" if title else "[文件]"
     if app_type == 5:
+        if url:
+            return f"[链接] {title}\n  {url}" if title else f"[链接]\n  {url}"
         return f"[链接] {title}" if title else "[链接]"
     if app_type in (33, 36, 44):
         return f"[小程序] {title}" if title else "[小程序]"
+    if url:
+        return f"[链接] {title}\n  {url}" if title else f"[链接]\n  {url}"
     if title:
         return f"[链接/文件] {title}"
     return "[链接/文件]"
