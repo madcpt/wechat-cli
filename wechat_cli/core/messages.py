@@ -742,7 +742,7 @@ def _collect_search_entries(conn, contexts, names, keyword, display_name_fn, sta
     return collected, failures
 
 
-def collect_chat_search(ctx, names, keyword, display_name_fn, start_ts=None, end_ts=None, candidate_limit=20, msg_type_filter=None):
+def collect_chat_search(ctx, names, keyword, display_name_fn, start_ts=None, end_ts=None, candidate_limit=20, msg_type_filter=None, cache=None):
     collected = []
     failures = []
     contexts_by_db = {}
@@ -751,7 +751,14 @@ def collect_chat_search(ctx, names, keyword, display_name_fn, start_ts=None, end
 
     for db_path, db_contexts in contexts_by_db.items():
         try:
-            with closing(sqlite3.connect(db_path)) as conn:
+            uses_sqlcipher = any(table_ctx.get('sqlcipher') for table_ctx in db_contexts)
+            if uses_sqlcipher:
+                conn = cache.connect(db_path) if cache else None
+                if not conn:
+                    continue
+            else:
+                conn = sqlite3.connect(db_path)
+            with closing(conn):
                 db_entries, db_failures = _collect_search_entries(
                     conn, db_contexts, names, keyword, display_name_fn,
                     start_ts=start_ts, end_ts=end_ts, candidate_limit=candidate_limit,

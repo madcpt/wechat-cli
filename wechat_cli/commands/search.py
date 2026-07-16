@@ -64,7 +64,7 @@ def search(ctx, keyword, chat, start_time, end_time, limit, offset, fmt, msg_typ
         entries, failures = collect_chat_search(
             chat_ctx, names, keyword, app.display_name_fn,
             start_ts=start_ts, end_ts=end_ts, candidate_limit=candidate_limit,
-            msg_type_filter=type_filter,
+            msg_type_filter=type_filter, cache=app.cache,
         )
         scope = chat_ctx['display_name']
 
@@ -80,7 +80,7 @@ def search(ctx, keyword, chat, start_time, end_time, limit, offset, fmt, msg_typ
             e, f = collect_chat_search(
                 rc, names, keyword, app.display_name_fn,
                 start_ts=start_ts, end_ts=end_ts, candidate_limit=candidate_limit,
-                msg_type_filter=type_filter,
+                msg_type_filter=type_filter, cache=app.cache,
             )
             entries.extend(e)
             failures.extend(f)
